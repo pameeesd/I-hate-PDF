@@ -98,7 +98,9 @@ pub fn merge_pdfs(pdfs: &[&[u8]]) -> Result<Vec<u8>, CoreError> {
                     let mut dictionary = dictionary.clone();
                     if let Some((_, ref existing)) = pages_object {
                         if let Ok(old_dict) = existing.as_dict() {
-                            dictionary.extend(old_dict);
+                            for (k, v) in old_dict.iter() {
+                                dictionary.set(k.clone(), v.clone());
+                            }
                         }
                     }
                     pages_object = Some((

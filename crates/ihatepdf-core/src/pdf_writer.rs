@@ -160,9 +160,9 @@ pub fn render_blocks_to_pdf(blocks: &[DocumentBlock]) -> Result<Vec<u8>, CoreErr
                     ops.push(Operation::new("q", vec![]));
                     ops.push(Operation::new(
                         "RG",
-                        vec![0.85.into(), 0.85.into(), 0.85.into()],
+                        vec![0.85_f32.into(), 0.85_f32.into(), 0.85_f32.into()],
                     ));
-                    ops.push(Operation::new("w", vec![0.5.into()]));
+                    ops.push(Operation::new("w", vec![0.5_f32.into()]));
                     ops.push(Operation::new(
                         "re",
                         vec![
