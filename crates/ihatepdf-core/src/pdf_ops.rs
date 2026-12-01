@@ -1,5 +1,5 @@
 use crate::{CoreError, PageText, PdfMetadata, PdfTextResult};
-use lopdf::{Bookmark, Document, Object, ObjectId};
+use lopdf::{Document, Object, ObjectId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn inspect_pdf(pdf_bytes: &[u8]) -> Result<PdfMetadata, CoreError> {
@@ -87,13 +87,13 @@ pub fn merge_pdfs(pdfs: &[&[u8]]) -> Result<Vec<u8>, CoreError> {
     let mut pages_object: Option<(ObjectId, Object)> = None;
 
     for (object_id, object) in documents_objects.iter() {
-        match object.type_name().unwrap_or("") {
-            "Catalog" => {
+        match object.type_name().unwrap_or(b"") {
+            b"Catalog" => {
                 if catalog_object.is_none() {
                     catalog_object = Some((*object_id, object.clone()));
                 }
             }
-            "Pages" => {
+            b"Pages" => {
                 if let Ok(dictionary) = object.as_dict() {
                     let mut dictionary = dictionary.clone();
                     if let Some((_, ref existing)) = pages_object {
@@ -107,7 +107,7 @@ pub fn merge_pdfs(pdfs: &[&[u8]]) -> Result<Vec<u8>, CoreError> {
                     ));
                 }
             }
-            "Page" | "Outlines" | "Outline" => {}
+            b"Page" | b"Outlines" | b"Outline" => {}
             _ => {
                 merged.objects.insert(*object_id, object.clone());
             }
@@ -148,9 +148,6 @@ pub fn merge_pdfs(pdfs: &[&[u8]]) -> Result<Vec<u8>, CoreError> {
     merged.max_id = merged.objects.keys().copied().max().unwrap_or(1);
     merged.renumber_objects();
     merged.compress();
-
-    // Remove unused empty bookmark tree if present
-    let _: Vec<Bookmark> = Vec::new();
 
     let mut out = Vec::new();
     merged

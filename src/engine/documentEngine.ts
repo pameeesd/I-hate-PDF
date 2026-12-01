@@ -28,14 +28,16 @@ export function isTauriEnvironment(): boolean {
   );
 }
 
+const wasmModules = import.meta.glob('../wasm-pkg/ihatepdf_wasm.js');
+
 async function loadWasmModule(): Promise<WasmBindings | null> {
   if (isTauriEnvironment()) return null;
   if (!wasmModulePromise) {
     wasmModulePromise = (async () => {
       try {
-        // Optional compiled Rust -> Wasm package generated via `npm run build:wasm`.
-        const wasmPath = '../wasm-pkg/ihatepdf_wasm.js';
-        const mod = (await import(/* @vite-ignore */ wasmPath)) as WasmBindings;
+        const loader = wasmModules['../wasm-pkg/ihatepdf_wasm.js'];
+        if (!loader) return null;
+        const mod = (await loader()) as WasmBindings;
         await mod.default();
         return mod;
       } catch {
