@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ihatepdf-core",
+    "crates/ihatepdf-wasm",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["I Hate PDF Contributors"]
+license = "MIT"

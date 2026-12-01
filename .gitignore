@@ -1,0 +1,10 @@
+node_modules/
+dist/
+target/
+src/wasm-pkg/
+src-tauri/target/
+src-tauri/gen/
+.env
+.env.*
+*.log
+.DS_Store

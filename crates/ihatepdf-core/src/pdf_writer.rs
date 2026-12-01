@@ -1,0 +1,380 @@
+use crate::{CoreError, DocumentBlock, TextRun};
+use lopdf::content::{Content, Operation};
+use lopdf::{dictionary, Document, Object, Stream};
+
+const PAGE_WIDTH: f32 = 595.28; // A4 width in pt
+const PAGE_HEIGHT: f32 = 841.89; // A4 height in pt
+const MARGIN_X: f32 = 56.0;
+const MARGIN_TOP: f32 = 60.0;
+const MARGIN_BOTTOM: f32 = 56.0;
+const CONTENT_WIDTH: f32 = PAGE_WIDTH - (MARGIN_X * 2.0);
+
+#[derive(Clone, Copy)]
+enum FontVariant {
+    Regular,
+    Bold,
+    Italic,
+}
+
+impl FontVariant {
+    fn resource_name(self) -> &'static str {
+        match self {
+            FontVariant::Regular => "F1",
+            FontVariant::Bold => "F2",
+            FontVariant::Italic => "F3",
+        }
+    }
+}
+
+/// Render parsed `DocumentBlock`s into a paginated, valid PDF document in memory.
+pub fn render_blocks_to_pdf(blocks: &[DocumentBlock]) -> Result<Vec<u8>, CoreError> {
+    let mut doc = Document::with_version("1.4");
+    let pages_id = doc.new_object_id();
+
+    let f1_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+        "Encoding" => "WinAnsiEncoding",
+    });
+    let f2_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica-Bold",
+        "Encoding" => "WinAnsiEncoding",
+    });
+    let f3_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica-Oblique",
+        "Encoding" => "WinAnsiEncoding",
+    });
+
+    let resources_id = doc.add_object(dictionary! {
+        "Font" => dictionary! {
+            "F1" => f1_id,
+            "F2" => f2_id,
+            "F3" => f3_id,
+        },
+    });
+
+    let mut page_ops: Vec<Vec<Operation>> = vec![Vec::new()];
+    let mut y = PAGE_HEIGHT - MARGIN_TOP;
+
+    let ensure_space = |needed: f32, y_pos: &mut f32, pages: &mut Vec<Vec<Operation>>| {
+        if *y_pos - needed < MARGIN_BOTTOM {
+            pages.push(Vec::new());
+            *y_pos = PAGE_HEIGHT - MARGIN_TOP;
+        }
+    };
+
+    for block in blocks {
+        match block {
+            DocumentBlock::PageBreak => {
+                if !page_ops.last().map(|p| p.is_empty()).unwrap_or(true) {
+                    page_ops.push(Vec::new());
+                    y = PAGE_HEIGHT - MARGIN_TOP;
+                }
+            }
+            DocumentBlock::Heading { level, runs } => {
+                let font_size = match level {
+                    1 => 18.0,
+                    2 => 14.5,
+                    _ => 12.5,
+                };
+                let line_height = font_size * 1.38;
+                let text = flatten_runs(runs);
+                let lines = wrap_text(&text, CONTENT_WIDTH, font_size);
+                let total_h = (lines.len() as f32) * line_height + 10.0;
+                ensure_space(total_h, &mut y, &mut page_ops);
+
+                y -= 4.0;
+                for line in lines {
+                    push_text_line(
+                        page_ops.last_mut().unwrap(),
+                        MARGIN_X,
+                        y,
+                        FontVariant::Bold,
+                        font_size,
+                        &line,
+                    );
+                    y -= line_height;
+                }
+                y -= 6.0;
+            }
+            DocumentBlock::Paragraph {
+                runs,
+                is_list_item,
+                list_index: _,
+            } => {
+                let font_size = 11.0;
+                let line_height = 16.0;
+                let text = flatten_runs(runs);
+                if text.trim().is_empty() {
+                    y -= 8.0;
+                    if y < MARGIN_BOTTOM {
+                        page_ops.push(Vec::new());
+                        y = PAGE_HEIGHT - MARGIN_TOP;
+                    }
+                    continue;
+                }
+
+                let indent = if *is_list_item { 16.0 } else { 0.0 };
+                let variant = dominant_variant(runs);
+                let lines = wrap_text(&text, CONTENT_WIDTH - indent, font_size);
+
+                for (idx, line) in lines.iter().enumerate() {
+                    ensure_space(line_height, &mut y, &mut page_ops);
+                    if *is_list_item && idx == 0 {
+                        push_text_line(
+                            page_ops.last_mut().unwrap(),
+                            MARGIN_X + 4.0,
+                            y,
+                            FontVariant::Bold,
+                            font_size,
+                            "-",
+                        );
+                    }
+                    push_text_line(
+                        page_ops.last_mut().unwrap(),
+                        MARGIN_X + indent,
+                        y,
+                        variant,
+                        font_size,
+                        line,
+                    );
+                    y -= line_height;
+                }
+                y -= 6.0;
+            }
+            DocumentBlock::Table { rows } => {
+                let font_size = 10.0;
+                let row_height = 20.0;
+                for (r_idx, row) in rows.iter().enumerate() {
+                    ensure_space(row_height, &mut y, &mut page_ops);
+                    let cols = row.len().max(1) as f32;
+                    let col_w = CONTENT_WIDTH / cols;
+                    let ops = page_ops.last_mut().unwrap();
+
+                    // Draw subtle row border
+                    ops.push(Operation::new("q", vec![]));
+                    ops.push(Operation::new("0.85 0.85 0.85 RG", vec![]));
+                    ops.push(Operation::new("0.5 w", vec![]));
+                    ops.push(Operation::new(
+                        "re",
+                        vec![
+                            MARGIN_X.into(),
+                            (y - row_height + 5.0).into(),
+                            CONTENT_WIDTH.into(),
+                            row_height.into(),
+                        ],
+                    ));
+                    ops.push(Operation::new("S", vec![]));
+                    ops.push(Operation::new("Q", vec![]));
+
+                    let variant = if r_idx == 0 {
+                        FontVariant::Bold
+                    } else {
+                        FontVariant::Regular
+                    };
+                    for (c_idx, cell) in row.iter().enumerate() {
+                        let cell_x = MARGIN_X + (c_idx as f32) * col_w + 6.0;
+                        let truncated = truncate_for_width(cell, col_w - 12.0, font_size);
+                        push_text_line(ops, cell_x, y - 9.0, variant, font_size, &truncated);
+                    }
+                    y -= row_height;
+                }
+                y -= 10.0;
+            }
+        }
+    }
+
+    let total_pages = page_ops.len();
+    let mut kids = Vec::with_capacity(total_pages);
+
+    for (idx, mut ops) in page_ops.into_iter().enumerate() {
+        // Subtle footer with page number
+        let footer = format!("Página {} de {}", idx + 1, total_pages);
+        push_text_line(
+            &mut ops,
+            PAGE_WIDTH - MARGIN_X - 72.0,
+            28.0,
+            FontVariant::Regular,
+            8.5,
+            &footer,
+        );
+
+        let content = Content { operations: ops };
+        let content_bytes = content
+            .encode()
+            .map_err(|e| CoreError::PdfError(format!("Error codificando contenido PDF: {e}")))?;
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content_bytes));
+
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "Resources" => resources_id,
+            "MediaBox" => vec![0.into(), 0.into(), PAGE_WIDTH.into(), PAGE_HEIGHT.into()],
+        });
+        kids.push(page_id.into());
+    }
+
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => total_pages as i64,
+        }),
+    );
+
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+
+    let mut out = Vec::new();
+    doc.save_to(&mut out)
+        .map_err(|e| CoreError::PdfError(format!("Error generando bytes PDF: {e}")))?;
+    Ok(out)
+}
+
+fn push_text_line(
+    ops: &mut Vec<Operation>,
+    x: f32,
+    y: f32,
+    variant: FontVariant,
+    size: f32,
+    text: &str,
+) {
+    let encoded = encode_winansi(text);
+    ops.push(Operation::new("BT", vec![]));
+    ops.push(Operation::new(
+        "Tf",
+        vec![Object::Name(variant.resource_name().as_bytes().to_vec()), size.into()],
+    ));
+    ops.push(Operation::new("Td", vec![x.into(), y.into()]));
+    ops.push(Operation::new("Tj", vec![Object::string_literal(encoded)]));
+    ops.push(Operation::new("ET", vec![]));
+}
+
+fn flatten_runs(runs: &[TextRun]) -> String {
+    let mut s = String::new();
+    for r in runs {
+        s.push_str(&r.text);
+    }
+    s
+}
+
+fn dominant_variant(runs: &[TextRun]) -> FontVariant {
+    let mut bold_chars = 0usize;
+    let mut italic_chars = 0usize;
+    let mut total_chars = 0usize;
+    for r in runs {
+        let n = r.text.chars().count();
+        total_chars += n;
+        if r.bold {
+            bold_chars += n;
+        }
+        if r.italic {
+            italic_chars += n;
+        }
+    }
+    if total_chars > 0 && bold_chars * 2 >= total_chars {
+        FontVariant::Bold
+    } else if total_chars > 0 && italic_chars * 2 >= total_chars {
+        FontVariant::Italic
+    } else {
+        FontVariant::Regular
+    }
+}
+
+fn wrap_text(text: &str, max_width: f32, font_size: f32) -> Vec<String> {
+    // Average Helvetica glyph width ~ 0.52 * font_size
+    let max_chars = ((max_width / (font_size * 0.52)).floor() as usize).max(16);
+    let mut result = Vec::new();
+
+    for raw_line in text.split('\n') {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            result.push(String::new());
+            continue;
+        }
+
+        let mut current = String::new();
+        for word in trimmed.split_whitespace() {
+            if current.is_empty() {
+                current.push_str(word);
+            } else if current.chars().count() + 1 + word.chars().count() <= max_chars {
+                current.push(' ');
+                current.push_str(word);
+            } else {
+                result.push(std::mem::take(&mut current));
+                current.push_str(word);
+            }
+        }
+        if !current.is_empty() {
+            result.push(current);
+        }
+    }
+
+    if result.is_empty() {
+        result.push(String::new());
+    }
+    result
+}
+
+fn truncate_for_width(text: &str, max_width: f32, font_size: f32) -> String {
+    let max_chars = ((max_width / (font_size * 0.52)).floor() as usize).max(4);
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars {
+        text.to_string()
+    } else {
+        let mut s: String = chars[..max_chars.saturating_sub(1)].iter().collect();
+        s.push('…');
+        s
+    }
+}
+
+/// Encode Unicode string into Windows-1252 (WinAnsiEncoding) bytes so Spanish accents
+/// (`áéíóúñü¿¡`) render properly with Type1 Helvetica fonts in PDF.
+fn encode_winansi(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for ch in text.chars() {
+        let byte = match ch {
+            '\u{0020}'..='\u{007E}' => ch as u8,
+            '\u{00A0}'..='\u{00FF}' => ch as u8,
+            '€' => 0x80,
+            '‚' => 0x82,
+            'ƒ' => 0x83,
+            '„' => 0x84,
+            '…' => 0x85,
+            '†' => 0x86,
+            '‡' => 0x87,
+            '‰' => 0x89,
+            'Š' => 0x8A,
+            '‹' => 0x8B,
+            'Œ' => 0x8C,
+            'Ž' => 0x8E,
+            '‘' => 0x91,
+            '’' => 0x92,
+            '“' => 0x93,
+            '”' => 0x94,
+            '•' => 0x95,
+            '–' => 0x96,
+            '—' => 0x97,
+            '™' => 0x99,
+            'š' => 0x9A,
+            '›' => 0x9B,
+            'œ' => 0x9C,
+            'ž' => 0x9E,
+            'Ÿ' => 0x9F,
+            '\t' => b' ',
+            _ => b'?',
+        };
+        out.push(byte);
+    }
+    out
+}

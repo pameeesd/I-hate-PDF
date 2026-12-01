@@ -1,0 +1,38 @@
+{
+  "name": "i-hate-pdf",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Local-first, zero-upload document workspace for Word <-> PDF and PDF operations powered by Rust, WebAssembly, and Tauri 2.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "build:wasm": "wasm-pack build crates/ihatepdf-wasm --target web --out-dir ../../src/wasm-pkg",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "fflate": "^0.8.2",
+    "lucide-react": "^0.468.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^4.10.38",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/api": "^2.2.0",
+    "@tauri-apps/cli": "^2.2.0",
+    "@tauri-apps/plugin-dialog": "^2.2.0",
+    "@tauri-apps/plugin-fs": "^2.2.0",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vite-plugin-wasm": "^3.4.1",
+    "vitest": "^2.1.8"
+  }
+}

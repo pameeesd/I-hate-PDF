@@ -1,0 +1,15 @@
+[package]
+name = "ihatepdf-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Pure-Rust local-first document conversion and PDF manipulation engine for I Hate PDF"
+
+[dependencies]
+lopdf = "0.34"
+quick-xml = "0.37"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
