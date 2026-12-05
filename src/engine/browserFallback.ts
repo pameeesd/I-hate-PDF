@@ -119,7 +119,7 @@ function extractParagraphText(pXml: string): {
       .replace(/<w:tab\b[^>]*\/>/gi, '    ')
       .replace(/<w:br\b[^>]*\/>/gi, '\n');
 
-    const tMatches = [...normalized.matchAll(/<w:(?:t|delText)\b[^>]*>([\s\S]*?)<\/w:(?:t|delText)>/gi)];
+    const tMatches = [...normalized.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/gi)];
     let runText = '';
     for (const t of tMatches) {
       runText += decodeXmlEntities(t[1]);
@@ -155,7 +155,12 @@ function parseDocxBlocks(docxBytes: Uint8Array): ParsedDocxBlock[] {
 
   const xml = strFromU8(docEntry);
   const bodyMatch = xml.match(/<w:body\b[^>]*>([\s\S]*?)<\/w:body>/i);
-  const body = bodyMatch ? bodyMatch[1] : xml;
+  // Control de cambios: lo borrado (<w:del>) y el origen de lo movido (<w:moveFrom>)
+  // no forman parte del documento. Las marcas vacías (<w:del/>) se dejan intactas.
+  const body = (bodyMatch ? bodyMatch[1] : xml).replace(
+    /<w:(del|moveFrom)\b[^>]*?(?<!\/)>[\s\S]*?<\/w:\1>/g,
+    ''
+  );
 
   const blocks: ParsedDocxBlock[] = [];
   const tokenRegex = /<w:tbl\b[^>]*>[\s\S]*?<\/w:tbl>|<w:p\b[^>]*>[\s\S]*?<\/w:p>/gi;

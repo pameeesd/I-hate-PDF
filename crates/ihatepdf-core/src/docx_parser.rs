@@ -70,6 +70,14 @@ fn parse_document_xml(xml: &str) -> Result<Vec<DocumentBlock>, CoreError> {
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
                 match name {
+                    // Control de cambios: lo borrado y el origen de lo movido no forman
+                    // parte del documento. Se salta el elemento completo. Las marcas
+                    // vacías (<w:del/>) llegan como Event::Empty y no pasan por aquí.
+                    b"del" | b"moveFrom" => {
+                        reader
+                            .read_to_end(e.name())
+                            .map_err(|err| CoreError::XmlError(err.to_string()))?;
+                    }
                     b"tbl" => {
                         in_table = true;
                         current_table.clear();
@@ -106,7 +114,7 @@ fn parse_document_xml(xml: &str) -> Result<Vec<DocumentBlock>, CoreError> {
                     b"rPr" if in_run => {
                         in_r_pr = true;
                     }
-                    b"t" | b"delText" if in_run => {
+                    b"t" if in_run => {
                         in_text = true;
                     }
                     _ => {}
@@ -164,7 +172,7 @@ fn parse_document_xml(xml: &str) -> Result<Vec<DocumentBlock>, CoreError> {
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
                 match name {
-                    b"t" | b"delText" => {
+                    b"t" => {
                         in_text = false;
                     }
                     b"rPr" => {
@@ -284,4 +292,51 @@ fn parse_heading_level(style: &str) -> Option<u8> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
+    fn docx_with_body(body: &str) -> Vec<u8> {
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>"#
+        );
+        let mut buffer = Cursor::new(Vec::new());
+        let mut zip = ZipWriter::new(&mut buffer);
+        zip.start_file("word/document.xml", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+        zip.finish().unwrap();
+        buffer.into_inner()
+    }
+
+    #[test]
+    fn tracked_deletions_and_move_sources_are_ignored() {
+        let docx = docx_with_body(concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">Visible </w:t></w:r>"#,
+            r#"<w:del w:id="1"><w:r><w:delText>BORRADO</w:delText></w:r></w:del>"#,
+            r#"<w:r><w:t>final</w:t></w:r></w:p>"#,
+            r#"<w:p><w:moveFrom w:id="2"><w:r><w:t>ORIGEN</w:t></w:r></w:moveFrom></w:p>"#,
+            r#"<w:p><w:moveTo w:id="3"><w:r><w:t>Destino</w:t></w:r></w:moveTo></w:p>"#,
+            r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Celda</w:t></w:r>"#,
+            r#"<w:del w:id="4"><w:r><w:delText>OCULTO</w:delText></w:r></w:del></w:p></w:tc></w:tr></w:tbl>"#,
+            r#"<w:p><w:pPr><w:rPr><w:del w:id="5"/></w:rPr></w:pPr><w:r><w:t>Conservado</w:t></w:r></w:p>"#,
+            r#"<w:p><w:del w:id="6"><w:r><w:br w:type="page"/></w:r></w:del><w:r><w:t>Cierre</w:t></w:r></w:p>"#,
+        ));
+
+        let blocks = parse_docx(&docx).expect("parse docx");
+        let dump = format!("{blocks:?}");
+
+        for kept in ["Visible ", "final", "Destino", "Celda", "Conservado", "Cierre"] {
+            assert!(dump.contains(kept), "falta {kept}: {dump}");
+        }
+        for gone in ["BORRADO", "ORIGEN", "OCULTO"] {
+            assert!(!dump.contains(gone), "no debería aparecer {gone}: {dump}");
+        }
+        assert!(!blocks.contains(&DocumentBlock::PageBreak));
+    }
 }
