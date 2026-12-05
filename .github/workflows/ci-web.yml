@@ -17,13 +17,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - name: Run Rust unit tests
-        run: cargo test -p ihatepdf-core
-      - name: Upload Cargo.lock
-        uses: actions/upload-artifact@v7
-        with:
-          name: cargo-lock
-          path: Cargo.lock
-          if-no-files-found: error
+        run: cargo test --locked -p ihatepdf-core
 
   build-web-wasm:
     name: Build Web App (React + Wasm)
@@ -44,7 +38,7 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
       - name: Compile Rust core to WebAssembly
-        run: npm run build:wasm
+        run: npm run build:wasm -- -- --locked
       - name: Typecheck & Unit Tests
         run: |
           npm run typecheck

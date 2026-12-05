@@ -39,7 +39,7 @@ jobs:
         run: npm ci
 
       - name: Run Rust unit tests
-        run: cargo test -p ihatepdf-core
+        run: cargo test --locked -p ihatepdf-core
 
       - name: Build and publish Tauri 2 installers
         uses: tauri-apps/tauri-action@v1
