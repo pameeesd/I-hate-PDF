@@ -1,7 +1,7 @@
 {
   "name": "i-hate-pdf",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local-first, zero-upload document workspace for Word <-> PDF and PDF operations powered by Rust, WebAssembly, and Tauri 2.",
   "type": "module",
   "scripts": {
