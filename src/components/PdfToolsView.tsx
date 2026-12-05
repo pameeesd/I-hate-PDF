@@ -15,7 +15,7 @@ import {
   extractPdfText,
   inspectPdfDocument,
   mergePdfDocuments,
-  saveBytesAsFile,
+  saveWithStatus,
   splitPdfDocument,
 } from '../engine/documentEngine';
 import type { ConversionKind, PdfMetadata, RuntimeKind } from '../types/document';
@@ -123,8 +123,14 @@ export function PdfToolsView({ usePdfJsAssist, onRecordActivity }: PdfToolsViewP
     try {
       const { bytes, runtime } = await mergePdfDocuments(files.map((f) => f.bytes));
       const durationMs = Math.round(performance.now() - start);
-      await saveBytesAsFile(bytes, combinedName, 'application/pdf');
-      setStatusMessage(`PDF unido guardado correctamente (${formatBytes(bytes.byteLength)}).`);
+      setStatusMessage(
+        await saveWithStatus(
+          bytes,
+          combinedName,
+          'application/pdf',
+          `PDF unido guardado correctamente (${formatBytes(bytes.byteLength)}).`
+        )
+      );
       onRecordActivity({
         fileName: files.map((f) => f.name).join(' + '),
         outputName: combinedName,
@@ -169,8 +175,14 @@ export function PdfToolsView({ usePdfJsAssist, onRecordActivity }: PdfToolsViewP
     try {
       const { bytes, runtime } = await splitPdfDocument(target.bytes, pageRange);
       const durationMs = Math.round(performance.now() - start);
-      await saveBytesAsFile(bytes, outName, 'application/pdf');
-      setStatusMessage(`Archivo dividido generado (${formatBytes(bytes.byteLength)}).`);
+      setStatusMessage(
+        await saveWithStatus(
+          bytes,
+          outName,
+          'application/pdf',
+          `Archivo dividido guardado correctamente (${formatBytes(bytes.byteLength)}).`
+        )
+      );
       onRecordActivity({
         fileName: target.name,
         outputName: outName,
@@ -234,7 +246,20 @@ export function PdfToolsView({ usePdfJsAssist, onRecordActivity }: PdfToolsViewP
     const target = files[0];
     if (!target || !extractedText) return;
     const bytes = new TextEncoder().encode(extractedText);
-    await saveBytesAsFile(bytes, `${stripExtension(target.name)}.txt`, 'text/plain;charset=utf-8');
+    setErrorMessage(null);
+    try {
+      setStatusMessage(
+        await saveWithStatus(
+          bytes,
+          `${stripExtension(target.name)}.txt`,
+          'text/plain;charset=utf-8',
+          'Texto guardado correctamente.'
+        )
+      );
+    } catch (err) {
+      setStatusMessage(null);
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    }
   };
 
   return (

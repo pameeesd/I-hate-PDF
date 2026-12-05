@@ -207,6 +207,17 @@ export async function splitPdfDocument(
   return { bytes: await fallbackSplitPdf(pdfBytes, pageSpec), runtime: 'browser-local' };
 }
 
+/** Guarda el archivo y devuelve el mensaje que corresponde a lo que ocurrió. */
+export async function saveWithStatus(
+  bytes: Uint8Array,
+  fileName: string,
+  mimeType: string,
+  savedMessage: string
+): Promise<string> {
+  const saved = await saveBytesAsFile(bytes, fileName, mimeType);
+  return saved ? savedMessage : 'Guardado cancelado: no se escribió ningún archivo.';
+}
+
 export async function saveBytesAsFile(
   bytes: Uint8Array,
   fileName: string,
@@ -224,8 +235,10 @@ export async function saveBytesAsFile(
       if (!destination) return false;
       await writeFile(destination, bytes);
       return true;
-    } catch {
-      // Fall back to standard download anchor if dialog plugin is unavailable
+    } catch (err) {
+      // En la app de escritorio no hay descarga del navegador a la que recurrir.
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new Error(`No se pudo guardar el archivo: ${reason}`);
     }
   }
 

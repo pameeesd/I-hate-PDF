@@ -127,6 +127,17 @@ export function App() {
     setQueue((prev) => [...prev, ...added]);
   };
 
+  // Un fallo al guardar no invalida la conversión: se muestra en la fila y se puede reintentar.
+  const saveOutput = async (id: string, bytes: Uint8Array, name: string, mime: string) => {
+    let error: string | undefined;
+    try {
+      await saveBytesAsFile(bytes, name, mime);
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+    setQueue((prev) => prev.map((item) => (item.id === id ? { ...item, error } : item)));
+  };
+
   const processDocument = async (id: string) => {
     const doc = queue.find((item) => item.id === id);
     if (!doc || doc.extension === 'other') return;
@@ -189,7 +200,7 @@ export function App() {
       });
 
       if (settings.autoDownloadResults) {
-        await saveBytesAsFile(res.bytes, outputName, outputMime);
+        await saveOutput(id, res.bytes, outputName, outputMime);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -225,7 +236,7 @@ export function App() {
   const handleDownload = async (id: string) => {
     const doc = queue.find((item) => item.id === id);
     if (!doc?.outputBytes || !doc.outputName || !doc.outputMime) return;
-    await saveBytesAsFile(doc.outputBytes, doc.outputName, doc.outputMime);
+    await saveOutput(id, doc.outputBytes, doc.outputName, doc.outputMime);
   };
 
   const visibleQueue = queue.filter((item) => {
