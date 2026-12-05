@@ -87,13 +87,13 @@ pub fn merge_pdfs(pdfs: &[&[u8]]) -> Result<Vec<u8>, CoreError> {
     let mut pages_object: Option<(ObjectId, Object)> = None;
 
     for (object_id, object) in documents_objects.iter() {
-        match object.type_name().unwrap_or(b"") {
-            b"Catalog" => {
+        match object.type_name().unwrap_or("") {
+            "Catalog" => {
                 if catalog_object.is_none() {
                     catalog_object = Some((*object_id, object.clone()));
                 }
             }
-            b"Pages" => {
+            "Pages" => {
                 if let Ok(dictionary) = object.as_dict() {
                     let mut dictionary = dictionary.clone();
                     if let Some((_, ref existing)) = pages_object {
@@ -109,7 +109,7 @@ pub fn merge_pdfs(pdfs: &[&[u8]]) -> Result<Vec<u8>, CoreError> {
                     ));
                 }
             }
-            b"Page" | b"Outlines" | b"Outline" => {}
+            "Page" | "Outlines" | "Outline" => {}
             _ => {
                 merged.objects.insert(*object_id, object.clone());
             }
@@ -147,7 +147,7 @@ pub fn merge_pdfs(pdfs: &[&[u8]]) -> Result<Vec<u8>, CoreError> {
     }
 
     merged.trailer.set("Root", catalog_id);
-    merged.max_id = merged.objects.keys().copied().max().unwrap_or(1);
+    merged.max_id = merged.objects.keys().map(|(id, _)| *id).max().unwrap_or(1);
     merged.renumber_objects();
     merged.compress();
 

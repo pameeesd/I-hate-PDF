@@ -67,7 +67,8 @@ fn parse_document_xml(xml: &str) -> Result<Vec<DocumentBlock>, CoreError> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(ref e)) => {
-                let name = local_name(e.name().as_ref());
+                let qname = e.name();
+                let name = local_name(qname.as_ref());
                 match name {
                     b"tbl" => {
                         in_table = true;
@@ -112,7 +113,8 @@ fn parse_document_xml(xml: &str) -> Result<Vec<DocumentBlock>, CoreError> {
                 }
             }
             Ok(Event::Empty(ref e)) => {
-                let name = local_name(e.name().as_ref());
+                let qname = e.name();
+                let name = local_name(qname.as_ref());
                 match name {
                     b"pStyle" if in_p_pr => {
                         if let Some(val) = attr_val(e, b"val") {
@@ -159,7 +161,8 @@ fn parse_document_xml(xml: &str) -> Result<Vec<DocumentBlock>, CoreError> {
                 }
             }
             Ok(Event::End(ref e)) => {
-                let name = local_name(e.name().as_ref());
+                let qname = e.name();
+                let name = local_name(qname.as_ref());
                 match name {
                     b"t" | b"delText" => {
                         in_text = false;
