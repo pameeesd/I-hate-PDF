@@ -157,17 +157,53 @@ function parseDocxBlocks(docxBytes: Uint8Array): ParsedDocxBlock[] {
   const bodyMatch = xml.match(/<w:body\b[^>]*>([\s\S]*?)<\/w:body>/i);
   // Control de cambios: lo borrado (<w:del>) y el origen de lo movido (<w:moveFrom>)
   // no forman parte del documento. Las marcas vacías (<w:del/>) se dejan intactas.
-  const body = (bodyMatch ? bodyMatch[1] : xml).replace(
+  const withoutRemoved = (bodyMatch ? bodyMatch[1] : xml).replace(
     /<w:(del|moveFrom)\b[^>]*?(?<!\/)>[\s\S]*?<\/w:\1>/g,
     ''
   );
+  const { xml: body, boxes } = extractTextBoxes(dropDuplicateFallbacks(withoutRemoved));
 
   const blocks: ParsedDocxBlock[] = [];
+  parseChunks(body, boxes, blocks);
+  return blocks;
+}
+
+/**
+ * Word guarda los cuadros de texto dos veces: la versión preferida (<mc:Choice>) y
+ * una de respaldo. El respaldo solo se usa si la preferida no trae texto.
+ */
+function dropDuplicateFallbacks(xml: string): string {
+  return xml.replace(
+    /<mc:AlternateContent\b[^>]*>(?:(?!<mc:AlternateContent\b)[\s\S])*?<\/mc:AlternateContent>/g,
+    (alternate) =>
+      /<mc:Choice\b[\s\S]*?<w:t\b[\s\S]*?<\/mc:Choice>/.test(alternate)
+        ? alternate.replace(/<mc:Fallback\b[^>]*>[\s\S]*?<\/mc:Fallback>/g, '')
+        : alternate
+  );
+}
+
+/** Saca los cuadros de texto de su párrafo para que no lo partan al analizarlo. */
+function extractTextBoxes(xml: string): { xml: string; boxes: string[] } {
+  const innermost = /<w:txbxContent\b[^>]*>((?:(?!<w:txbxContent\b)[\s\S])*?)<\/w:txbxContent>/g;
+  const boxes: string[] = [];
+  let current = xml;
+  let previous: string;
+  do {
+    previous = current;
+    current = current.replace(innermost, (_, inner: string) => `<txbx n="${boxes.push(inner) - 1}"/>`);
+  } while (current !== previous);
+  return { xml: current, boxes };
+}
+
+function parseChunks(body: string, boxes: string[], blocks: ParsedDocxBlock[]): void {
   const tokenRegex = /<w:tbl\b[^>]*>[\s\S]*?<\/w:tbl>|<w:p\b[^>]*>[\s\S]*?<\/w:p>/gi;
   let match: RegExpExecArray | null;
 
   while ((match = tokenRegex.exec(body)) !== null) {
     const chunk = match[0];
+    for (const box of chunk.matchAll(/<txbx n="(\d+)"\/>/g)) {
+      parseChunks(boxes[Number(box[1])], boxes, blocks);
+    }
     if (chunk.startsWith('<w:tbl')) {
       const rows: string[][] = [];
       const rowMatches = chunk.matchAll(/<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/gi);
@@ -210,8 +246,6 @@ function parseDocxBlocks(docxBytes: Uint8Array): ParsedDocxBlock[] {
       }
     }
   }
-
-  return blocks;
 }
 
 function wrapTextToWidth(
@@ -227,11 +261,26 @@ function wrapTextToWidth(
       result.push('');
       continue;
     }
-    const words = trimmed.split(/\s+/);
+    const fits = (t: string) => font.widthOfTextAtSize(sanitizeWinAnsi(t), fontSize) <= maxWidth;
+    // Una palabra más ancha que la línea se parte en trozos.
+    const words = trimmed.split(/\s+/).flatMap((word) => {
+      if (fits(word)) return [word];
+      const pieces: string[] = [];
+      let piece = '';
+      for (const ch of word) {
+        if (piece && !fits(piece + ch)) {
+          pieces.push(piece);
+          piece = ch;
+        } else {
+          piece += ch;
+        }
+      }
+      return [...pieces, piece];
+    });
     let current = '';
     for (const word of words) {
       const candidate = current ? `${current} ${word}` : word;
-      if (!current || font.widthOfTextAtSize(sanitizeWinAnsi(candidate), fontSize) <= maxWidth) {
+      if (!current || fits(candidate)) {
         current = candidate;
       } else {
         result.push(current);
@@ -336,34 +385,45 @@ export async function fallbackDocxToPdf(docxBytes: Uint8Array): Promise<Uint8Arr
 
     if (block.kind === 'table' && block.rows) {
       const size = 10;
-      const rowHeight = 20;
+      const lineHeight = 13;
+      const padding = 7;
+      const pageBody = pageHeight - marginTop - marginBottom;
       block.rows.forEach((row, rIdx) => {
-        ensureSpace(rowHeight);
         const colW = contentWidth / Math.max(1, row.length);
-        page.drawRectangle({
-          x: marginX,
-          y: y - rowHeight + 5,
-          width: contentWidth,
-          height: rowHeight,
-          borderColor: rgb(0.86, 0.86, 0.86),
-          borderWidth: 0.6,
-        });
         const font = rIdx === 0 ? fontBold : fontRegular;
-        row.forEach((cell, cIdx) => {
-          const cellX = marginX + cIdx * colW + 6;
-          const clean = sanitizeWinAnsi(cell);
-          const maxChars = Math.max(4, Math.floor((colW - 12) / (size * 0.52)));
-          const display =
-            clean.length > maxChars ? `${clean.slice(0, maxChars - 1)}...` : clean;
-          page.drawText(display, {
-            x: cellX,
-            y: y - 9,
-            size,
-            font,
-            color: rgb(0.09, 0.09, 0.09),
+        const cells = row.map((cell) => wrapTextToWidth(cell, colW - 12, font, size));
+        const total = Math.max(1, ...cells.map((lines) => lines.length));
+
+        // Una fila que no cabe en una página entera se reparte entre varias.
+        let start = 0;
+        while (start < total) {
+          const remaining = (total - start) * lineHeight + padding;
+          ensureSpace(remaining <= pageBody ? remaining : lineHeight + padding);
+          const fit = Math.floor((y - marginBottom - padding) / lineHeight);
+          const count = Math.min(total - start, Math.max(1, fit));
+          const height = count * lineHeight + padding;
+          page.drawRectangle({
+            x: marginX,
+            y: y - height + 5,
+            width: contentWidth,
+            height,
+            borderColor: rgb(0.86, 0.86, 0.86),
+            borderWidth: 0.6,
           });
-        });
-        y -= rowHeight;
+          cells.forEach((lines, cIdx) => {
+            lines.slice(start, start + count).forEach((line, lIdx) => {
+              page.drawText(sanitizeWinAnsi(line), {
+                x: marginX + cIdx * colW + 6,
+                y: y - 9 - lIdx * lineHeight,
+                size,
+                font,
+                color: rgb(0.09, 0.09, 0.09),
+              });
+            });
+          });
+          y -= height;
+          start += count;
+        }
       });
       y -= 10;
     }

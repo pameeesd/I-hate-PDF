@@ -35,6 +35,14 @@ struct ParagraphState {
     has_page_break: bool,
 }
 
+/// Estado del párrafo exterior mientras se lee un cuadro de texto anidado en él.
+struct SavedContext {
+    para: Option<ParagraphState>,
+    run_style: RunStyle,
+    run_text: String,
+    in_run: bool,
+}
+
 #[derive(Default)]
 struct RunStyle {
     bold: bool,
@@ -64,6 +72,10 @@ fn parse_document_xml(xml: &str) -> Result<Vec<DocumentBlock>, CoreError> {
 
     let mut list_counter: usize = 0;
 
+    // Por cada `mc:AlternateContent` abierto: si su versión preferida trajo texto.
+    let mut alternates: Vec<bool> = Vec::new();
+    let mut text_boxes: Vec<SavedContext> = Vec::new();
+
     loop {
         match reader.read_event() {
             Ok(Event::Start(ref e)) => {
@@ -77,6 +89,23 @@ fn parse_document_xml(xml: &str) -> Result<Vec<DocumentBlock>, CoreError> {
                         reader
                             .read_to_end(e.name())
                             .map_err(|err| CoreError::XmlError(err.to_string()))?;
+                    }
+                    // Word guarda los cuadros de texto dos veces: la versión preferida
+                    // y una de respaldo para programas antiguos.
+                    b"AlternateContent" => alternates.push(false),
+                    b"Fallback" if alternates.last() == Some(&true) => {
+                        reader
+                            .read_to_end(e.name())
+                            .map_err(|err| CoreError::XmlError(err.to_string()))?;
+                    }
+                    b"txbxContent" if !in_cell => {
+                        text_boxes.push(SavedContext {
+                            para: current_para.take(),
+                            run_style: std::mem::take(&mut current_run_style),
+                            run_text: std::mem::take(&mut current_run_text),
+                            in_run,
+                        });
+                        in_run = false;
                     }
                     b"tbl" => {
                         in_table = true;
@@ -116,7 +145,10 @@ fn parse_document_xml(xml: &str) -> Result<Vec<DocumentBlock>, CoreError> {
                     }
                     b"t" if in_run => {
                         in_text = true;
+                        alternates.iter_mut().for_each(|has_text| *has_text = true);
                     }
+                    // Texto de respaldo que cuelga directamente de un run.
+                    b"t" => in_text = true,
                     _ => {}
                 }
             }
@@ -174,6 +206,17 @@ fn parse_document_xml(xml: &str) -> Result<Vec<DocumentBlock>, CoreError> {
                 match name {
                     b"t" => {
                         in_text = false;
+                    }
+                    b"AlternateContent" => {
+                        alternates.pop();
+                    }
+                    b"txbxContent" if !in_cell => {
+                        if let Some(saved) = text_boxes.pop() {
+                            current_para = saved.para;
+                            current_run_style = saved.run_style;
+                            current_run_text = saved.run_text;
+                            in_run = saved.in_run;
+                        }
                     }
                     b"rPr" => {
                         in_r_pr = false;
@@ -338,5 +381,50 @@ mod tests {
             assert!(!dump.contains(gone), "no debería aparecer {gone}: {dump}");
         }
         assert!(!blocks.contains(&DocumentBlock::PageBreak));
+    }
+
+    const TEXT_BOX: &str = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Antes </w:t></w:r><w:r><mc:AlternateContent>"#,
+        r#"<mc:Choice Requires="wps"><w:drawing><wps:txbx><w:txbxContent>"#,
+        r#"<w:p><w:r><w:t>EnLaCaja</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing></mc:Choice>"#,
+        r#"<mc:Fallback><w:pict><v:textbox><w:txbxContent>"#,
+        r#"<w:p><w:r><w:t>EnLaCaja</w:t></w:r></w:p></w:txbxContent></v:textbox></w:pict></mc:Fallback>"#,
+        r#"</mc:AlternateContent></w:r><w:r><w:t>despues</w:t></w:r></w:p>"#,
+    );
+
+    fn paragraph_texts(blocks: &[DocumentBlock]) -> Vec<String> {
+        blocks
+            .iter()
+            .filter_map(|b| match b {
+                DocumentBlock::Paragraph { runs, .. } => {
+                    Some(runs.iter().map(|r| r.text.as_str()).collect())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn text_box_content_appears_only_once() {
+        let blocks = parse_docx(&docx_with_body(TEXT_BOX)).expect("parse docx");
+        let all = paragraph_texts(&blocks).join("|");
+        assert_eq!(all.matches("EnLaCaja").count(), 1, "{all}");
+    }
+
+    #[test]
+    fn paragraph_around_a_text_box_is_kept_whole() {
+        let blocks = parse_docx(&docx_with_body(TEXT_BOX)).expect("parse docx");
+        let texts = paragraph_texts(&blocks);
+        assert!(texts.contains(&"Antes despues".to_string()), "{texts:?}");
+    }
+
+    #[test]
+    fn fallback_is_used_when_the_preferred_version_has_no_text() {
+        let docx = docx_with_body(concat!(
+            r#"<w:p><w:r><mc:AlternateContent><mc:Choice Requires="w16se"><w16se:symEx/></mc:Choice>"#,
+            r#"<mc:Fallback><w:t>Respaldo</w:t></mc:Fallback></mc:AlternateContent></w:r></w:p>"#,
+        ));
+        let texts = paragraph_texts(&parse_docx(&docx).expect("parse docx"));
+        assert_eq!(texts, ["Respaldo"]);
     }
 }
