@@ -1,6 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import type { PageText, PdfMetadata, PdfTextResult } from '../types/document';
+import { loadPdfJs } from './pdfjsLoader';
 
 interface ParsedDocxBlock {
   kind: 'heading' | 'paragraph' | 'table' | 'pageBreak';
@@ -525,15 +526,7 @@ export function fallbackBuildDocxFromPages(pages: PageText[], title: string): Ui
 }
 
 export async function extractPagesWithPdfJs(pdfBytes: Uint8Array): Promise<PdfTextResult> {
-  const pdfjs = await import('pdfjs-dist');
-  // In browser environments, configure worker from bundled pdfjs-dist; in Node tests, fallback works cleanly.
-  if (typeof window !== 'undefined' && pdfjs.GlobalWorkerOptions) {
-    pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-      'pdfjs-dist/build/pdf.worker.min.mjs',
-      import.meta.url
-    ).toString();
-  }
-
+  const pdfjs = await loadPdfJs();
   const loadingTask = pdfjs.getDocument({ data: pdfBytes.slice() });
   const doc = await loadingTask.promise;
   const pages: PageText[] = [];

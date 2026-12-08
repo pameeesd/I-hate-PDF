@@ -1,6 +1,7 @@
 import {
   Check,
   Download,
+  Eye,
   FileOutput,
   FileText,
   Loader2,
@@ -17,6 +18,7 @@ interface DocumentQueueProps {
   onConvert: (id: string) => void;
   onConvertAll: () => void;
   onDownload: (id: string) => void;
+  onPreview: (id: string) => void;
   onRemove: (id: string) => void;
   onClear: () => void;
 }
@@ -27,6 +29,7 @@ export function DocumentQueue({
   onConvert,
   onConvertAll,
   onDownload,
+  onPreview,
   onRemove,
   onClear,
 }: DocumentQueueProps) {
@@ -128,6 +131,16 @@ export function DocumentQueue({
                       <Check size={13} />
                       <span>Listo</span>
                     </span>
+                    {item.outputMime === 'application/pdf' && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => onPreview(item.id)}
+                      >
+                        <Eye size={14} />
+                        <span>Ver</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn-primary"

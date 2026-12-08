@@ -3,6 +3,7 @@ import { Lock } from 'lucide-react';
 import { ActivityView } from './components/ActivityView';
 import { DocumentQueue } from './components/DocumentQueue';
 import { Dropzone } from './components/Dropzone';
+import { PdfPreviewDialog } from './components/PdfPreviewDialog';
 import { PdfToolsView } from './components/PdfToolsView';
 import { PrivacyView } from './components/PrivacyView';
 import { SettingsView } from './components/SettingsView';
@@ -15,6 +16,7 @@ import {
   inspectPdfDocument,
   saveBytesAsFile,
 } from './engine/documentEngine';
+import { buildConvertedPreview, type PreviewDocument } from './engine/previewDocuments';
 import type {
   ActivityEntry,
   AppSettings,
@@ -65,6 +67,13 @@ export function App() {
   const [queue, setQueue] = useState<QueuedDocument[]>([]);
   const [activity, setActivity] = useState<ActivityEntry[]>(loadInitialActivity);
   const [settings, setSettings] = useState<AppSettings>(loadInitialSettings);
+  // `id` es propio de cada vista previa abierta: el panel nunca reutiliza estado ni guardador.
+  const [preview, setPreview] = useState<{
+    id: string;
+    itemId: string;
+    document: PreviewDocument;
+  } | null>(null);
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
   useEffect(() => {
     detectActiveRuntime().then(setRuntime).catch(() => setRuntime('browser-local'));
@@ -239,6 +248,39 @@ export function App() {
     await saveOutput(id, doc.outputBytes, doc.outputName, doc.outputMime);
   };
 
+  const handlePreview = (id: string) => {
+    const doc = queue.find((item) => item.id === id);
+    if (!doc?.outputBytes || !doc.outputName) return;
+    setSavedMessage(null);
+    setPreview({
+      id: crypto.randomUUID(),
+      itemId: id,
+      document: buildConvertedPreview(doc.outputName, doc.outputBytes),
+    });
+  };
+
+  const handlePreviewSaved = (itemId: string, message: string) => {
+    setPreview(null);
+    // Si antes falló el guardado automático, el aviso de la fila ya no aplica.
+    setQueue((prev) =>
+      prev.map((item) => (item.id === itemId ? { ...item, error: undefined } : item))
+    );
+    setSavedMessage(message);
+  };
+
+  const changeSection = (next: NavSection) => {
+    if (next !== section) setSavedMessage(null);
+    setSection(next);
+  };
+
+  const savedNotice = savedMessage && (
+    <div className="notice-banner" role="status" style={{ marginTop: 16 }}>
+      <p>
+        <strong>Completado:</strong> {savedMessage}
+      </p>
+    </div>
+  );
+
   const visibleQueue = queue.filter((item) => {
     if (section === 'word-to-pdf') return item.extension === 'docx';
     if (section === 'pdf-to-word') return item.extension === 'pdf';
@@ -282,7 +324,7 @@ export function App() {
     <div className="workspace-shell">
       <Sidebar
         active={section}
-        onSelect={setSection}
+        onSelect={changeSection}
         activityCount={activity.length}
         runtime={runtime}
       />
@@ -308,13 +350,15 @@ export function App() {
               buttonLabel="Seleccionar archivos"
               onFilesSelected={handleFilesAdded}
             />
-            <ToolCards onNavigate={setSection} />
+            <ToolCards onNavigate={changeSection} />
+            {savedNotice}
             <DocumentQueue
               title="Cola de documentos"
               items={visibleQueue}
               onConvert={processDocument}
               onConvertAll={processAll}
               onDownload={handleDownload}
+              onPreview={handlePreview}
               onRemove={(id) => setQueue((prev) => prev.filter((item) => item.id !== id))}
               onClear={() => setQueue([])}
             />
@@ -330,12 +374,14 @@ export function App() {
               buttonLabel="Seleccionar archivos .docx"
               onFilesSelected={handleFilesAdded}
             />
+            {savedNotice}
             <DocumentQueue
               title="Documentos Word"
               items={visibleQueue}
               onConvert={processDocument}
               onConvertAll={processAll}
               onDownload={handleDownload}
+              onPreview={handlePreview}
               onRemove={(id) => setQueue((prev) => prev.filter((item) => item.id !== id))}
               onClear={() => setQueue((prev) => prev.filter((item) => item.extension !== 'docx'))}
             />
@@ -351,12 +397,14 @@ export function App() {
               buttonLabel="Seleccionar archivos .pdf"
               onFilesSelected={handleFilesAdded}
             />
+            {savedNotice}
             <DocumentQueue
               title="Documentos PDF"
               items={visibleQueue}
               onConvert={processDocument}
               onConvertAll={processAll}
               onDownload={handleDownload}
+              onPreview={handlePreview}
               onRemove={(id) => setQueue((prev) => prev.filter((item) => item.id !== id))}
               onClear={() => setQueue((prev) => prev.filter((item) => item.extension !== 'pdf'))}
             />
@@ -381,6 +429,15 @@ export function App() {
             settings={settings}
             onChange={setSettings}
             onClearActivity={() => setActivity([])}
+          />
+        )}
+
+        {preview && (
+          <PdfPreviewDialog
+            key={preview.id}
+            preview={preview.document}
+            onClose={() => setPreview(null)}
+            onSaved={(message) => handlePreviewSaved(preview.itemId, message)}
           />
         )}
       </main>
