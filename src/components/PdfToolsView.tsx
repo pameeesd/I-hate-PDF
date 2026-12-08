@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Copy,
   Download,
+  Eye,
   FileText,
   Layers,
   Loader2,
@@ -11,16 +12,17 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { extractPdfText, inspectPdfDocument, saveWithStatus } from '../engine/documentEngine';
 import {
-  extractPdfText,
-  inspectPdfDocument,
-  mergePdfDocuments,
-  saveWithStatus,
-  splitPdfDocument,
-} from '../engine/documentEngine';
+  buildMergePreview,
+  buildSplitPreview,
+  mergedFileName,
+  type PreviewDocument,
+} from '../engine/previewDocuments';
 import type { ConversionKind, PdfMetadata, RuntimeKind } from '../types/document';
 import { formatBytes, stripExtension } from '../utils/format';
 import { Dropzone } from './Dropzone';
+import { PdfPreviewDialog } from './PdfPreviewDialog';
 
 interface LoadedPdf {
   id: string;
@@ -56,6 +58,12 @@ export function PdfToolsView({ usePdfJsAssist, onRecordActivity }: PdfToolsViewP
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // `id` cambia con cada documento generado: el panel se vuelve a montar desde cero.
+  const [preview, setPreview] = useState<{ id: number; document: PreviewDocument } | null>(
+    null
+  );
+  const showPreview = (document: PreviewDocument) =>
+    setPreview((current) => ({ id: (current?.id ?? 0) + 1, document }));
 
   const handleFilesSelected = async (selected: File[]) => {
     setErrorMessage(null);
@@ -117,26 +125,18 @@ export function PdfToolsView({ usePdfJsAssist, onRecordActivity }: PdfToolsViewP
     setErrorMessage(null);
     setStatusMessage(null);
     const start = performance.now();
-    const combinedName = `${files.length}_documentos_unidos.pdf`;
     const totalInput = files.reduce((acc, f) => acc + f.size, 0);
 
     try {
-      const { bytes, runtime } = await mergePdfDocuments(files.map((f) => f.bytes));
+      const { preview: built, runtime } = await buildMergePreview(files.map((f) => f.bytes));
       const durationMs = Math.round(performance.now() - start);
-      setStatusMessage(
-        await saveWithStatus(
-          bytes,
-          combinedName,
-          'application/pdf',
-          `PDF unido guardado correctamente (${formatBytes(bytes.byteLength)}).`
-        )
-      );
+      showPreview(built);
       onRecordActivity({
         fileName: files.map((f) => f.name).join(' + '),
-        outputName: combinedName,
+        outputName: built.fileName,
         operation: 'merge-pdf',
         inputBytes: totalInput,
-        outputBytes: bytes.byteLength,
+        outputBytes: built.bytes.byteLength,
         durationMs,
         runtime,
         status: 'completed',
@@ -146,7 +146,7 @@ export function PdfToolsView({ usePdfJsAssist, onRecordActivity }: PdfToolsViewP
       setErrorMessage(msg);
       onRecordActivity({
         fileName: files.map((f) => f.name).join(' + '),
-        outputName: combinedName,
+        outputName: mergedFileName(files.length),
         operation: 'merge-pdf',
         inputBytes: totalInput,
         outputBytes: 0,
@@ -170,25 +170,21 @@ export function PdfToolsView({ usePdfJsAssist, onRecordActivity }: PdfToolsViewP
     setErrorMessage(null);
     setStatusMessage(null);
     const start = performance.now();
-    const outName = `${stripExtension(target.name)}_paginas.pdf`;
 
     try {
-      const { bytes, runtime } = await splitPdfDocument(target.bytes, pageRange);
-      const durationMs = Math.round(performance.now() - start);
-      setStatusMessage(
-        await saveWithStatus(
-          bytes,
-          outName,
-          'application/pdf',
-          `Archivo dividido guardado correctamente (${formatBytes(bytes.byteLength)}).`
-        )
+      const { preview: built, runtime } = await buildSplitPreview(
+        target.name,
+        target.bytes,
+        pageRange
       );
+      const durationMs = Math.round(performance.now() - start);
+      showPreview(built);
       onRecordActivity({
         fileName: target.name,
-        outputName: outName,
+        outputName: built.fileName,
         operation: 'split-pdf',
         inputBytes: target.size,
-        outputBytes: bytes.byteLength,
+        outputBytes: built.bytes.byteLength,
         durationMs,
         runtime,
         status: 'completed',
@@ -429,8 +425,8 @@ export function PdfToolsView({ usePdfJsAssist, onRecordActivity }: PdfToolsViewP
                   disabled={files.length < 2 || busy}
                   onClick={handleMerge}
                 >
-                  {busy ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
-                  <span>Unir y guardar PDF</span>
+                  {busy ? <Loader2 size={14} className="spin" /> : <Eye size={14} />}
+                  <span>Unir y ver PDF</span>
                 </button>
               </div>
             )}
@@ -456,7 +452,7 @@ export function PdfToolsView({ usePdfJsAssist, onRecordActivity }: PdfToolsViewP
                     style={{ whiteSpace: 'nowrap' }}
                   >
                     {busy ? <Loader2 size={14} className="spin" /> : <Scissors size={14} />}
-                    <span>Dividir y guardar</span>
+                    <span>Dividir y ver</span>
                   </button>
                 </div>
               </div>
@@ -503,6 +499,18 @@ export function PdfToolsView({ usePdfJsAssist, onRecordActivity }: PdfToolsViewP
             )}
           </div>
         </section>
+      )}
+
+      {preview && (
+        <PdfPreviewDialog
+          key={preview.id}
+          preview={preview.document}
+          onClose={() => setPreview(null)}
+          onSaved={(message) => {
+            setPreview(null);
+            setStatusMessage(message);
+          }}
+        />
       )}
     </div>
   );

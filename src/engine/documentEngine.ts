@@ -207,6 +207,8 @@ export async function splitPdfDocument(
   return { bytes: await fallbackSplitPdf(pdfBytes, pageSpec), runtime: 'browser-local' };
 }
 
+export const SAVE_CANCELLED_MESSAGE = 'Guardado cancelado: no se escribió ningún archivo.';
+
 /** Guarda el archivo y devuelve el mensaje que corresponde a lo que ocurrió. */
 export async function saveWithStatus(
   bytes: Uint8Array,
@@ -215,7 +217,7 @@ export async function saveWithStatus(
   savedMessage: string
 ): Promise<string> {
   const saved = await saveBytesAsFile(bytes, fileName, mimeType);
-  return saved ? savedMessage : 'Guardado cancelado: no se escribió ningún archivo.';
+  return saved ? savedMessage : SAVE_CANCELLED_MESSAGE;
 }
 
 export async function saveBytesAsFile(
